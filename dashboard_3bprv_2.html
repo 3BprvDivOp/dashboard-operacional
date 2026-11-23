@@ -393,7 +393,7 @@ tr:hover td{background:var(--surface)}
   <div class="tab" onclick="showTab('mapa',this);initMap()">Mapa</div>
   <div class="tab" onclick="showTab('daily',this);rdaSelectView('sinistro')">Acomp. Diário</div>
   <div class="tab" onclick="showTab('calendario',this);enterCalendario()">Calendário de Operações</div>
-  <div class="tab" onclick="showTab('operacao',this);enterOperacao()"><span class="op-tab-dot"></span>Operação em Curso</div>
+  <div class="tab" onclick="showTab('operacao',this);enterOperacao()"><span class="op-tab-dot" id="opTabDot" style="display:none"></span>Operação em Curso</div>
   <div class="tab" onclick="showTab('telemetria',this)">Telemetria</div>
   <div class="tab" onclick="showTab('auditoria',this)">Auditoria</div>
 </div>
@@ -2543,6 +2543,28 @@ function enterOperacao(){
     }
   }, 15000);
 }
+
+// Luz verde da aba: só acende se HOJE estiver dentro do período (data inicial
+// a data final, dia final inteiro) da operação marcada como ATIVA na CONFIG.
+// O projeto "Resultado de Operações" responde ?fonte=status com
+// {"operacao":"...","inicio":"aaaa-mm-dd","fim":"aaaa-mm-dd"}.
+// Se a consulta falhar, a luz fica apagada (a aba continua funcionando).
+function verificarOperacaoEmCurso(){
+  const dot = document.getElementById('opTabDot');
+  if (!dot || !/^https:\/\/script\.google\.com\/.+\/exec/.test(PAINEL_OPERACAO_URL)) return;
+  fetch(PAINEL_OPERACAO_URL + '?fonte=status')
+    .then(r => r.json())
+    .then(st => {
+      const d = new Date();
+      const hoje = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      const emCurso = !!(st && st.ok && st.inicio && st.fim && hoje >= st.inicio && hoje <= st.fim);
+      dot.style.display = emCurso ? '' : 'none';
+      dot.title = emCurso ? (st.operacao + ' em andamento') : '';
+    })
+    .catch(() => { dot.style.display = 'none'; });
+}
+verificarOperacaoEmCurso();
+setInterval(verificarOperacaoEmCurso, 30 * 60 * 1000); // reconfere a cada 30 min (painel aberto por horas)
 
 function recarregarOperacao(){
   const box = document.getElementById('opFrameBox');
