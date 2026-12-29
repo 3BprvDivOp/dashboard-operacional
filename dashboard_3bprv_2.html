@@ -311,6 +311,8 @@ tr:hover td{background:var(--surface)}
 .rda-side-btn.active{background:linear-gradient(135deg,var(--gold),#c9860a);color:#1a1200;border-color:var(--gold)}
 .rda-content{flex:1;min-width:0}
 .rda-ref-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 16px;margin-bottom:14px}
+.rda-pdf-btn{background:#f0a830;border:none;color:#0d1117;font-weight:700;border-radius:6px;padding:7px 14px;cursor:pointer;font-family:'Oswald',sans-serif;font-size:13px;white-space:nowrap}
+.rda-pdf-btn:hover{filter:brightness(1.08)}
 .rda-ref-bar select{background:var(--card);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:6px 10px;font-size:12px}
 .rda-ref-info{font-size:11px;color:var(--muted)}
 .rda-ref-info b{color:var(--text)}
@@ -611,6 +613,7 @@ tr:hover td{background:var(--surface)}
       </div>
       <div class="rda-ref-info" id="rdaRefInfo">Carregando...</div>
       <div class="rda-ref-info" id="rdaAtualizadoInfo" style="margin-left:auto"></div>
+      <button type="button" class="rda-pdf-btn" onclick="gerarPdfRda()" title="Gera o PDF dos indicadores 2026 x 2025 na referência selecionada">📄 Gerar PDF</button>
     </div>
     <div id="rdaCardsWrap" class="rda-loading">Carregando dados do RDA...</div>
   </div>
@@ -2261,6 +2264,117 @@ function rdaSelectView(view){
     return;
   }
   rdaEnsureData().then(()=>rdaRenderCategoria());
+}
+
+// ===== GERAR PDF (Acomp. Diário) =====
+// Monta um relatório no formato celular (100 × 178 mm) com os indicadores
+// 2026 x 2025 da referência selecionada e abre a janela de impressão
+// (escolher "Salvar como PDF"). Conteúdo: Sinistros, Fisc. Trânsito, Criminal,
+// Canavieiro e PP — cada um com 3º BPRv + 1ª a 4ª CIA. Cada seção começa em página nova.
+const PDF_RDA_TODOS = ['bprv','c1','c2','c3','c4'];
+const PDF_RDA_SECOES = [
+  { cat: 'sinistro',      titulo: 'Sinistros de trânsito',   alvos: PDF_RDA_TODOS },
+  { cat: 'fisc_transito', titulo: 'Fiscalização de trânsito', alvos: PDF_RDA_TODOS },
+  { cat: 'criminal',      titulo: 'Criminal',                 alvos: PDF_RDA_TODOS },
+  { cat: 'canavieiro',    titulo: 'Canavieiro',               alvos: PDF_RDA_TODOS },
+  { cat: 'pp',            titulo: 'Produto Perigoso (PP)',    alvos: PDF_RDA_TODOS }
+];
+const PDF_RDA_ALVO_NOME = { bprv: '3º BPRv — TOTAL', c1: '1ª Cia', c2: '2ª Cia', c3: '3ª Cia', c4: '4ª Cia' };
+const PDF_RDA_LABELS = {
+  'EVENTOS C/ VÍT. FATAIS': 'Eventos c/ vít. fatais', 'ART.165': 'Art. 165', 'ART.165A': 'Art. 165A',
+  'FLAG. 306': 'Flag. 306', 'TOTAL DE VEIC. ABORDADOS': 'Total de veíc. abordados',
+  'TOTAL GERAL AI': 'Total geral AI', 'TOTAL AI COM ABORDAGEM': 'Total AI com abordagem',
+  'TOTAL AI À REVELIA': 'Total AI à revelia', 'FLAGRANTES (EXC. 306)': 'Flagrantes (exc. 306)',
+  'PESSOAS PRES. + MENORES APREEND. (EXC. 306)': 'Pessoas presas + menores apreend. (exc. 306)',
+  'DROGAS APR. (Kg)': 'Drogas apreendidas (kg)', 'ROUBO DE CARGA (INFOCRIM 3.0/P2)': 'Roubo de carga (Infocrim 3.0/P2)',
+  'PROCURADOS PELA JUSTIÇA': 'Procurados pela Justiça',
+  'AÇÕES CANAVIEIRO': 'Ações canavieiro', 'AI CANAVIEIRO': 'AI canavieiro', 'AÇÕES PP': 'Ações PP', 'AI PP': 'AI PP'
+};
+function _pdfLabel(l){ return PDF_RDA_LABELS[l] || (l.charAt(0) + l.slice(1).toLowerCase()); }
+function _pdfNum(v){ return Number(v||0).toLocaleString('pt-BR'); }
+function _pdfPct(p){
+  const n = Number(p||0);
+  return (n>0?'+':'') + n.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}) + '%';
+}
+function _pdfEsc(t){ return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function gerarPdfRda(){
+  rdaEnsureData().then(data=>{
+    const sel = document.getElementById('rdaRefSelect');
+    const refKey = sel.value;
+    const ref = data && data.referencias && data.referencias[refKey];
+    if(!ref){ alert('Dados do RDA indisponíveis para esta referência.'); return; }
+    const refNome = sel.options[sel.selectedIndex].text;
+    const refTxt = refKey==='ANUAL' ? 'Referência anual' : 'Referência: ' + refNome;
+    let atu = '';
+    if(data.atualizadoEm){
+      const d = new Date(data.atualizadoEm);
+      if(!isNaN(d)) atu = d.toLocaleDateString('pt-BR') + ', ' + d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+    }
+
+    let corpo = '';
+    PDF_RDA_SECOES.forEach(sec=>{
+      const cat = ref.categorias[sec.cat];
+      if(!cat) return;
+      corpo += `<h2${corpo?' class="nova"':''}>${sec.titulo}</h2>`;
+      sec.alvos.forEach(alvo=>{
+        const linhas = cat.linhas.map(l=>{
+          const d = l[alvo] || {};
+          const cls = d.cor==='up'?'fav':(d.cor==='down'?'desf':'est');
+          return `<tr><td class="ind">${_pdfEsc(_pdfLabel(l.label))}</td><td>${_pdfNum(d.v2025)}</td><td class="b">${_pdfNum(d.v2026)}</td><td class="${cls} b">${_pdfPct(d.pct)}</td><td>${_pdfNum(d.tendencia)}</td><td class="dot"><span class="${cls}"></span></td></tr>`;
+        }).join('');
+        corpo += `<div class="card${alvo==='bprv'?' tot':''}"><div class="ct">${PDF_RDA_ALVO_NOME[alvo]}</div>
+          <table><thead><tr><th class="ind">Indicador</th><th>2025</th><th>2026</th><th>%</th><th>Tend.</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>`;
+      });
+    });
+
+    const titulo = '3BPRv - Indicadores 2026 x 2025' + (refKey==='ANUAL' ? '' : ' - ' + refNome);
+    const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>${_pdfEsc(titulo)}</title>
+<style>
+@page{size:100mm 178mm;margin:5mm}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;font-family:'Segoe UI',Roboto,Arial,sans-serif;color:#1f2328;font-size:7.2pt;background:#fff}
+.cab{background:#161b22;color:#e6edf3;border-radius:6px;padding:7px 9px;margin-bottom:5px}
+.cab h1{margin:0 0 3px;font-size:12pt;line-height:1.15;font-weight:800}
+.cab h1 span{color:#f0a830}
+.cab div{font-size:6.3pt;color:#c9d1d9;line-height:1.4}
+.leg{font-size:6pt;color:#57606a;margin:0 0 6px;display:flex;gap:9px}
+.leg span::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:3px;vertical-align:middle;background:var(--c)}
+h2.nova{break-before:page;margin-top:0}
+h2{font-size:9.5pt;margin:9px 0 5px;padding-bottom:2px;border-bottom:1.5px solid #f0a830;break-after:avoid}
+.card{border:1px solid #d0d7de;border-radius:6px;padding:5px 6px 3px;margin-bottom:6px;break-inside:avoid}
+.card.tot{border-color:#f0a830;background:#fffbf0}
+.ct{font-weight:800;font-size:8pt;color:#b7791f;margin-bottom:3px}
+table{width:100%;border-collapse:collapse}
+th{font-size:5.8pt;color:#57606a;text-align:right;font-weight:700;padding:1px 2px;border-bottom:1px solid #d0d7de}
+td{text-align:right;padding:2.2px 2px;border-bottom:1px solid #eaeef2;white-space:nowrap}
+tr:last-child td{border-bottom:none}
+.ind{text-align:left;white-space:normal}
+.b{font-weight:700}
+td.fav{color:#1a7f37} td.desf{color:#cf222e} td.est{color:#57606a}
+.dot{width:8px;padding-left:3px}
+.dot span{display:inline-block;width:6px;height:6px;border-radius:50%}
+.dot .fav{background:#2da44e}.dot .desf{background:#cf222e}.dot .est{background:#8c959f}
+.rod{font-size:5.8pt;color:#57606a;margin-top:6px;line-height:1.4}
+</style></head><body>
+<div class="cab"><h1>3º BPRv — <span>Indicadores 2026 x 2025</span></h1>
+<div>${refTxt} · Período: ${ref.inicio} a ${ref.fim}</div>
+<div>Dias decorridos: ${ref.diasDecorridos} de ${ref.diasTotais}${atu?' · Atualizado em '+atu:''}</div></div>
+<div class="leg"><span style="--c:#2da44e">resultado favorável</span><span style="--c:#cf222e">desfavorável</span><span style="--c:#8c959f">estável</span></div>
+${corpo}
+<div class="rod">Tend.: projeção para o período completo. %: variação da tendência em relação a 2025.<br>FONTE: PPRI · Seção Operacional do 3º BPRv – Cb PM Zafani</div>
+<script>window.onload=function(){setTimeout(function(){window.focus();window.print();},250);};<\/script>
+</body></html>`;
+
+    const w = window.open('', '_blank');
+    if(w){ w.document.open(); w.document.write(html); w.document.close(); return; }
+    // Pop-up bloqueado: imprime por um iframe escondido
+    const f = document.createElement('iframe');
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    document.body.appendChild(f);
+    f.contentDocument.open(); f.contentDocument.write(html); f.contentDocument.close();
+    setTimeout(()=>f.remove(), 60000);
+  }).catch(err=>alert('Não foi possível gerar o PDF: ' + err.message));
 }
 
 function rdaEnsureData(){
